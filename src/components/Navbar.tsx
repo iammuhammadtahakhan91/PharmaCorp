@@ -29,19 +29,28 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'booking':
         return 'Order Booking Sub-Tab';
       case 'sales':
+      case 'dispatch':
         return 'Sales & Dispatch Monitor';
       case 'billing':
         return 'Billing & Receipt Console';
       case 'invoicing':
         return 'Commercial Tax Invoicing';
+      case 'express-fleet':
+        return 'Express Fleet & Route Network';
       case 'customers':
         return 'Customer Directory & Ledger';
       case 'vendors':
         return 'Vendor Management & AP/AR';
       case 'warehouse':
         return 'Warehouse & Batch Stock';
+      case 'expiry':
+        return 'Expiry & Quarantine Control';
+      case 'pos':
+        return 'POS Direct Sales Counter';
       case 'hr':
         return 'HR Management & Banking';
+      case 'attendance':
+        return 'Employee Attendance & Punch Terminal';
       case 'payroll':
         return 'Payroll & FBR Tax Slips';
       case 'ai-supervision':
@@ -49,7 +58,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       case 'cyber-security':
         return 'Cyber Crime & System Security Shield';
       case 'reports':
-        return 'Financial Reports & Exports';
+        return 'Financial Expense Reports (FER)';
       default:
         return 'Module';
     }

@@ -67,6 +67,46 @@ export interface Employee {
   salary: number; // In PKR
   status: 'Active' | 'Leave';
   cnic?: string;
+  overtimePkr?: number;
+  holidayPayPkr?: number;
+  bonusPkr?: number;
+  customDeductionPkr?: number;
+  salaryNotes?: string;
+}
+
+export interface AttendanceRecord {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  date: string; // e.g. "2026-07-28"
+  punchIn: string; // e.g. "08:55 AM"
+  punchOut?: string; // e.g. "05:15 PM"
+  status: 'Present' | 'Late' | 'On Leave' | 'Absent' | 'Half Day';
+  overtimeHours?: number;
+  location: string;
+  verifiedByAI: boolean;
+  notes?: string;
+}
+
+export interface SalaryRecord {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  payPeriod: string; // e.g. "July 2026", "June 2026", "May 2026"
+  date: string; // e.g. "2026-07-31"
+  baseSalary: number;
+  overtimePkr: number;
+  holidayPayPkr: number;
+  bonusPkr: number;
+  customDeductionPkr: number;
+  grossSalary: number;
+  taxDeduction: number;
+  eobiDeduction: number;
+  pfDeduction: number;
+  totalDeductions: number;
+  netSalary: number;
+  salaryNotes?: string;
+  isManualAdjustment: boolean;
 }
 
 export interface Invoice {

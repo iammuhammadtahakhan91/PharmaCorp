@@ -19,6 +19,9 @@ export const HrModal: React.FC<HrModalProps> = ({
   const [bankName, setBankName] = useState('');
   const [iban, setIban] = useState('');
   const [salary, setSalary] = useState(100000);
+  const [overtimePkr, setOvertimePkr] = useState(0);
+  const [holidayPayPkr, setHolidayPayPkr] = useState(0);
+  const [bonusPkr, setBonusPkr] = useState(0);
   const [status, setStatus] = useState<'Active' | 'Leave'>('Active');
   const [cnic, setCnic] = useState('');
 
@@ -29,6 +32,9 @@ export const HrModal: React.FC<HrModalProps> = ({
       setBankName(employeeToEdit.bankName);
       setIban(employeeToEdit.iban);
       setSalary(employeeToEdit.salary);
+      setOvertimePkr(employeeToEdit.overtimePkr || 0);
+      setHolidayPayPkr(employeeToEdit.holidayPayPkr || 0);
+      setBonusPkr(employeeToEdit.bonusPkr || 0);
       setStatus(employeeToEdit.status);
       setCnic(employeeToEdit.cnic || '');
     } else {
@@ -37,6 +43,9 @@ export const HrModal: React.FC<HrModalProps> = ({
       setBankName('Meezan Bank Ltd');
       setIban('PK36MEZN0000001234567890');
       setSalary(150000);
+      setOvertimePkr(0);
+      setHolidayPayPkr(0);
+      setBonusPkr(0);
       setStatus('Active');
       setCnic('35202-1234567-1');
     }
@@ -56,6 +65,9 @@ export const HrModal: React.FC<HrModalProps> = ({
         bankName,
         iban,
         salary: Number(salary),
+        overtimePkr: Number(overtimePkr),
+        holidayPayPkr: Number(holidayPayPkr),
+        bonusPkr: Number(bonusPkr),
         status,
         cnic,
       },
@@ -143,6 +155,42 @@ export const HrModal: React.FC<HrModalProps> = ({
                 value={salary}
                 onChange={(e) => setSalary(Number(e.target.value))}
                 className="w-full bg-slate-50 border border-slate-300 text-xs rounded-xl p-3 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Overtime Pay (PKR)</label>
+              <input
+                type="number"
+                min="0"
+                value={overtimePkr}
+                onChange={(e) => setOvertimePkr(Number(e.target.value))}
+                placeholder="e.g. 15000"
+                className="w-full bg-slate-50 border border-slate-300 text-xs rounded-xl p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Holiday Duty (PKR)</label>
+              <input
+                type="number"
+                min="0"
+                value={holidayPayPkr}
+                onChange={(e) => setHolidayPayPkr(Number(e.target.value))}
+                placeholder="e.g. 8000"
+                className="w-full bg-slate-50 border border-slate-300 text-xs rounded-xl p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">Bonus Pay (PKR)</label>
+              <input
+                type="number"
+                min="0"
+                value={bonusPkr}
+                onChange={(e) => setBonusPkr(Number(e.target.value))}
+                placeholder="e.g. 25000"
+                className="w-full bg-slate-50 border border-slate-300 text-xs rounded-xl p-2.5 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
             </div>
           </div>

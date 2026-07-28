@@ -4,9 +4,18 @@ export function formatPKR(amount: number): string {
 }
 
 // Pakistan Tax Slab calculation helper
-export function calculatePakistanTax(grossSalaryPKR: number) {
+export function calculatePakistanTax(
+  grossSalaryPKR: number,
+  overtimePkr: number = 0,
+  holidayPayPkr: number = 0,
+  bonusPkr: number = 0,
+  customDeductionPkr: number = 0
+) {
+  const totalAdditions = (overtimePkr || 0) + (holidayPayPkr || 0) + (bonusPkr || 0);
+  const totalGrossMonthly = grossSalaryPKR + totalAdditions;
+
   // Annualized base
-  const annual = grossSalaryPKR * 12;
+  const annual = totalGrossMonthly * 12;
   let annualTax = 0;
 
   if (annual <= 600000) {
@@ -30,17 +39,21 @@ export function calculatePakistanTax(grossSalaryPKR: number) {
   const eobi = 600; // Fixed EOBI PKR 600
   const providentFund = Math.round(grossSalaryPKR * 0.05);
 
-  const totalDeductions = monthlyTax + eobi + providentFund;
-  const netSalary = grossSalaryPKR - totalDeductions;
+  const totalDeductions = monthlyTax + eobi + providentFund + (customDeductionPkr || 0);
+  const netSalary = Math.max(0, totalGrossMonthly - totalDeductions);
 
   return {
     annual,
+    annualTax: Math.round(annualTax),
     monthlyTax,
     basicSalary,
     houseRent,
     utilities,
     eobi,
     providentFund,
+    totalAdditions,
+    totalGrossMonthly,
+    customDeductions: customDeductionPkr || 0,
     totalDeductions,
     netSalary,
   };

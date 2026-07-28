@@ -26,15 +26,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'warehouse', label: 'Warehouse & Racks', icon: 'fa-warehouse', cat: 'Warehouse & Sales' },
     { id: 'expiry', label: 'Expiry & Quarantine', icon: 'fa-triangle-exclamation', cat: 'Warehouse & Sales' },
     { id: 'pos', label: 'POS Direct Sale', icon: 'fa-cash-register', cat: 'Warehouse & Sales' },
-    { id: 'hr', label: 'HR & Banking', icon: 'fa-id-badge', cat: 'HR & Payroll' },
+    { id: 'hr', label: 'HR Directory & Banking', icon: 'fa-id-badge', cat: 'HR & Payroll' },
+    { id: 'attendance', label: 'Daily Attendance Tracker', icon: 'fa-calendar-check', cat: 'HR & Payroll' },
     { id: 'payroll', label: 'Payroll & FBR Slips', icon: 'fa-money-check-dollar', cat: 'HR & Payroll' },
     { id: 'ai-supervision', label: 'AI Security Feed', icon: 'fa-microchip', cat: 'Reports & AI' },
     { id: 'cyber-security', label: 'Cyber Security & Shield', icon: 'fa-shield-cat', cat: 'Reports & AI' },
-    { id: 'reports', label: 'Financial Reports', icon: 'fa-chart-column', cat: 'Reports & AI' },
+    { id: 'reports', label: 'Financial Expense Reports (FER)', icon: 'fa-chart-column', cat: 'Reports & AI' },
   ];
 
   const isAllowed = (id: string) => {
     if (!user || !user.allowedModules || user.allowedModules.length === 0) return true;
+    if (id === 'attendance' && user.allowedModules.includes('hr')) return true;
     return user.allowedModules.includes(id);
   };
 

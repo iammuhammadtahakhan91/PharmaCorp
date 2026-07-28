@@ -12,6 +12,8 @@ import {
   FleetVehicle,
   FleetRoute,
   FleetDriver,
+  SalaryRecord,
+  AttendanceRecord,
 } from './types';
 import { formatPKR, calculatePakistanTax } from './utils/format';
 import {
@@ -26,12 +28,16 @@ import {
   initialFleetVehicles,
   initialFleetRoutes,
   initialFleetDrivers,
+  initialSalaryHistoryRecords,
+  initialAttendanceRecords,
 } from './data/initialData';
 
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { AIModal } from './components/AIModal';
 import { SalaryModal } from './components/SalaryModal';
+import { SalaryHistoryModal } from './components/SalaryHistoryModal';
+import { AttendanceSection } from './components/AttendanceSection';
 import { OrderPdfModal } from './components/OrderPdfModal';
 import { InvoicePdfModal } from './components/InvoicePdfModal';
 import { VendorModal } from './components/VendorModal';
@@ -55,6 +61,12 @@ import { AISupervisionLogView } from './components/AISupervisionLogView';
 import { CyberCrimeSecurityView } from './components/CyberCrimeSecurityView';
 import { AIToastContainer, ToastMessage } from './components/AIToastContainer';
 import { DatabaseBackupModal, BackupSnapshot } from './components/DatabaseBackupModal';
+import {
+  seedAllCollections,
+  subscribeCollection,
+  saveDocument,
+  removeDocument
+} from './lib/firestoreSync';
 
 export default function App() {
   // --- AUTHENTICATION & SAFE MFA STATE ---
@@ -128,6 +140,17 @@ export default function App() {
       badge: 'Inventory Velocity & Procurement',
       desc: 'Predicts stock depletion velocity, evaluates vendor lead times, and manages AP settlements.',
     },
+    {
+      id: 'agent-hr-payroll',
+      name: 'HR, Payroll & FER Guardian AI',
+      email: 'hr.payroll@ai.pharmacorp.local',
+      role: 'HR, Payroll & FER Guardian AI Agent',
+      department: 'Human Resources & Payroll Compliance',
+      icon: 'fa-id-badge',
+      color: 'from-indigo-600 to-purple-600',
+      badge: 'HR, Payroll & FER Specialist',
+      desc: 'Monitors employee banking, payroll budget caps (PKR 300k cap), FBR tax withholding, and FER financial expense reports.',
+    },
   ];
 
   // --- APP NAVIGATION & SEARCH STATE ---
@@ -152,6 +175,7 @@ export default function App() {
   const [showHrModal, setShowHrModal] = useState(false);
   const [empToEdit, setEmpToEdit] = useState<Employee | null>(null);
 
+  const [showSalaryHistoryModal, setShowSalaryHistoryModal] = useState<boolean>(false);
   const [showReceiptModal, setShowReceiptModal] = useState(false);
 
   // --- CORE DATA STATES ---
@@ -160,6 +184,8 @@ export default function App() {
   const [vendors, setVendors] = useState<Vendor[]>(initialVendors);
   const [warehouse, setWarehouse] = useState<Medicine[]>(initialWarehouse);
   const [employees, setEmployees] = useState<Employee[]>(initialEmployees);
+  const [salaryRecords, setSalaryRecords] = useState<SalaryRecord[]>(initialSalaryHistoryRecords);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(initialAttendanceRecords);
   const [invoices, setInvoices] = useState<Invoice[]>(initialInvoices);
   const [receipts, setReceipts] = useState<Receipt[]>(initialReceipts);
   const [aiAlerts, setAiAlerts] = useState<AIAlert[]>(initialAIAlerts);
@@ -175,68 +201,100 @@ export default function App() {
   const [backupCountdown, setBackupCountdown] = useState<number>(60);
   const [backupHistory, setBackupHistory] = useState<BackupSnapshot[]>([]);
 
-  // Function to perform the database JSON export backup snapshot
-  const performBackupSnapshot = useCallback((isManual = false) => {
-    const timestampStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const backupData = {
-      version: 'PHARMA-ERP-v2026.7',
-      exportedAt: new Date().toISOString(),
-      collections: {
-        customers,
-        vendors,
-        warehouse,
-        orders,
-        invoices,
-        receipts,
-        fleetVehicles,
-        fleetDrivers,
-        fleetRoutes,
-        employees,
-        aiAlerts,
-      },
-    };
+  // Schedule Toggles & Last Run Timestamps for EOD, EOM, EOY
+  const [eodBackupEnabled, setEodBackupEnabled] = useState<boolean>(true);
+  const [eomBackupEnabled, setEomBackupEnabled] = useState<boolean>(true);
+  const [eoyBackupEnabled, setEoyBackupEnabled] = useState<boolean>(true);
+  const [lastEodTime, setLastEodTime] = useState<string>('2026-07-28 23:59 (Scheduled)');
+  const [lastEomTime, setLastEomTime] = useState<string>('2026-07-31 23:59 (Scheduled)');
+  const [lastEoyTime, setLastEoyTime] = useState<string>('2026-12-31 23:59 (Scheduled)');
 
-    const jsonString = JSON.stringify(backupData, null, 2);
-    const recordsCount =
-      customers.length +
-      vendors.length +
-      warehouse.length +
-      orders.length +
-      invoices.length +
-      receipts.length +
-      fleetVehicles.length +
-      fleetDrivers.length;
+  // Function to perform the database & app JSON export backup snapshot
+  const performBackupSnapshot = useCallback(
+    (
+      isManual = false,
+      backupType: 'Cron' | 'Manual' | 'End of Day (EOD)' | 'End of Month (EOM)' | 'End of Year (EOY)' = 'Cron'
+    ) => {
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const fullDateStr = `${now.toISOString().split('T')[0]} ${timeStr}`;
 
-    const sizeKB = Math.round((jsonString.length / 1024) * 10) / 10;
-    const snapId = `BKP-${Date.now().toString().slice(-6)}`;
+      const backupData = {
+        version: 'PHARMA-ERP-v2026.7',
+        exportedAt: now.toISOString(),
+        backupType,
+        appConfig: {
+          organization: 'PHARMACORP ENTERPRISE PAKISTAN',
+          currency: 'PKR',
+          taxEngine: 'FBR Finance Act 2026 Compliant',
+          environment: 'Cloud Database Vault',
+          backupSchedule: { eodActive: true, eomActive: true, eoyActive: true },
+        },
+        collections: {
+          customers,
+          vendors,
+          warehouse,
+          orders,
+          invoices,
+          receipts,
+          fleetVehicles,
+          fleetDrivers,
+          fleetRoutes,
+          employees,
+          aiAlerts,
+        },
+      };
 
-    const snapshot: BackupSnapshot = {
-      id: snapId,
-      timestamp: timestampStr,
-      sizeKB,
-      collectionsCount: Object.keys(backupData.collections).length,
-      recordsCount,
-      status: 'Verified & Encrypted',
-      autoGenerated: !isManual,
-      jsonData: jsonString,
-    };
+      const jsonString = JSON.stringify(backupData, null, 2);
+      const recordsCount =
+        customers.length +
+        vendors.length +
+        warehouse.length +
+        orders.length +
+        invoices.length +
+        receipts.length +
+        fleetVehicles.length +
+        fleetDrivers.length;
 
-    setBackupHistory((prev) => [snapshot, ...prev].slice(0, 20));
+      const sizeKB = Math.round((jsonString.length / 1024) * 10) / 10;
+      const snapPrefix =
+        backupType === 'End of Day (EOD)'
+          ? 'EOD'
+          : backupType === 'End of Month (EOM)'
+          ? 'EOM'
+          : backupType === 'End of Year (EOY)'
+          ? 'EOY'
+          : 'BKP';
+      const snapId = `${snapPrefix}-${Date.now().toString().slice(-6)}`;
 
-    if (isManual) {
+      const snapshot: BackupSnapshot = {
+        id: snapId,
+        timestamp: fullDateStr,
+        sizeKB,
+        collectionsCount: Object.keys(backupData.collections).length,
+        recordsCount,
+        status: 'Verified & Encrypted',
+        autoGenerated: !isManual,
+        backupType,
+        backupCategory: 'Full Database & App State',
+        jsonData: jsonString,
+      };
+
+      setBackupHistory((prev) => [snapshot, ...prev].slice(0, 30));
+
+      // Update timestamp trackers
+      if (backupType === 'End of Day (EOD)') setLastEodTime(fullDateStr);
+      if (backupType === 'End of Month (EOM)') setLastEomTime(fullDateStr);
+      if (backupType === 'End of Year (EOY)') setLastEoyTime(fullDateStr);
+
       addAILog(
         'Database Redundancy AI Cron Agent',
         'low',
-        `Manual database backup executed (${snapId}). Compiled ${recordsCount} records across 11 collections (${sizeKB} KB).`
+        `${backupType} Database & App backup executed (${snapId}). Compiled ${recordsCount} records across 11 collections (${sizeKB} KB).`
       );
-    } else {
-      addAILog(
-        'Database Redundancy AI Cron Agent',
-        'low',
-        `Automated cron-job backup executed (${snapId}). ${recordsCount} active ERP records archived to local vault.`
-      );
-    }
-  }, [customers, vendors, warehouse, orders, invoices, receipts, fleetVehicles, fleetDrivers, fleetRoutes, employees, aiAlerts]);
+    },
+    [customers, vendors, warehouse, orders, invoices, receipts, fleetVehicles, fleetDrivers, fleetRoutes, employees, aiAlerts]
+  );
 
   // Seed initial backup snapshot
   useEffect(() => {
@@ -308,6 +366,7 @@ export default function App() {
       msg,
     };
     setAiAlerts((prev) => [newAlert, ...prev]);
+    saveDocument('aiAlerts', alertId, newAlert);
 
     // Automated Toast Notification
     const newToast: ToastMessage = {
@@ -318,6 +377,37 @@ export default function App() {
       time: timeNow,
     };
     setToasts((prev) => [newToast, ...prev].slice(0, 4));
+  }, []);
+
+  // --- FIRESTORE DATABASE REAL-TIME SUBSCRIPTION & SEEDING ---
+  useEffect(() => {
+    seedAllCollections().then(() => {
+      const unsubOrders = subscribeCollection<Order>('orders', (data) => setOrders(data), initialOrders);
+      const unsubCustomers = subscribeCollection<Customer>('customers', (data) => setCustomers(data), initialCustomers);
+      const unsubVendors = subscribeCollection<Vendor>('vendors', (data) => setVendors(data), initialVendors);
+      const unsubWarehouse = subscribeCollection<Medicine>('medicines', (data) => setWarehouse(data), initialWarehouse);
+      const unsubEmployees = subscribeCollection<Employee>('employees', (data) => setEmployees(data), initialEmployees);
+      const unsubInvoices = subscribeCollection<Invoice>('invoices', (data) => setInvoices(data), initialInvoices);
+      const unsubReceipts = subscribeCollection<Receipt>('receipts', (data) => setReceipts(data), initialReceipts);
+      const unsubAlerts = subscribeCollection<AIAlert>('aiAlerts', (data) => setAiAlerts(data), initialAIAlerts);
+      const unsubVehicles = subscribeCollection<FleetVehicle>('fleetVehicles', (data) => setFleetVehicles(data), initialFleetVehicles);
+      const unsubRoutes = subscribeCollection<FleetRoute>('fleetRoutes', (data) => setFleetRoutes(data), initialFleetRoutes);
+      const unsubDrivers = subscribeCollection<FleetDriver>('fleetDrivers', (data) => setFleetDrivers(data), initialFleetDrivers);
+
+      return () => {
+        unsubOrders();
+        unsubCustomers();
+        unsubVendors();
+        unsubWarehouse();
+        unsubEmployees();
+        unsubInvoices();
+        unsubReceipts();
+        unsubAlerts();
+        unsubVehicles();
+        unsubRoutes();
+        unsubDrivers();
+      };
+    });
   }, []);
 
   // Listen for browser print dialog invocation and trigger AI Security audit toast notification
@@ -469,12 +559,12 @@ export default function App() {
         deptName = 'Executive Board';
       } else if (prefix.includes('sales')) {
         roleTitle = 'Sales Officer';
-        deptName = 'Sales & Booking';
-        userAllowedModules = ['dashboard', 'booking', 'sales', 'dispatch', 'express-fleet'];
+        deptName = 'Sales';
+        userAllowedModules = ['dashboard', 'pos', 'express-fleet'];
       } else if (prefix.includes('account')) {
         roleTitle = 'Accounts Officer';
         deptName = 'Finance & Accounts';
-        userAllowedModules = ['dashboard', 'customers', 'vendors', 'billing', 'invoicing'];
+        userAllowedModules = ['dashboard', 'customers', 'vendors', 'reports'];
       } else if (prefix.includes('warehouse') || prefix.includes('whse')) {
         roleTitle = 'Warehouse Manager';
         deptName = 'Warehouse Operations';
@@ -482,7 +572,7 @@ export default function App() {
       } else if (prefix.includes('hr')) {
         roleTitle = 'HR Manager';
         deptName = 'Human Resources';
-        userAllowedModules = ['dashboard', 'hr', 'payroll', 'express-fleet'];
+        userAllowedModules = ['dashboard', 'hr', 'attendance', 'payroll', 'reports', 'express-fleet'];
       }
 
       const nameFormatted = prefix
@@ -517,15 +607,18 @@ export default function App() {
     itemsUpdated: { code: string; qty: number }[]
   ) => {
     setOrders((prev) => [newOrd, ...prev]);
+    saveDocument('orders', newOrd.id, newOrd);
 
     setWarehouse((prevWarehouse) =>
       prevWarehouse.map((med) => {
         const itemUpdate = itemsUpdated.find((u) => u.code === med.code);
         if (itemUpdate) {
-          return {
+          const updatedMed = {
             ...med,
             stock: Math.max(0, med.stock - itemUpdate.qty),
           };
+          saveDocument('medicines', med.code, updatedMed);
+          return updatedMed;
         }
         return med;
       })
@@ -534,10 +627,12 @@ export default function App() {
     setCustomers((prevCustomers) =>
       prevCustomers.map((cust) => {
         if (cust.name === newOrd.client) {
-          return {
+          const updatedCust = {
             ...cust,
             balance: cust.balance + newOrd.total,
           };
+          saveDocument('customers', cust.id, updatedCust);
+          return updatedCust;
         }
         return cust;
       })
@@ -560,6 +655,8 @@ export default function App() {
     };
 
     setInvoices([newInv, ...invoices]);
+    saveDocument('invoices', newInv.id, newInv);
+
     addAILog(
       'Invoicing AI',
       'low',
@@ -581,8 +678,17 @@ export default function App() {
     };
 
     setReceipts([newRcp, ...receipts]);
+    saveDocument('receipts', newRcp.id, newRcp);
+
     setCustomers(
-      customers.map((c) => (c.name === data.client ? { ...c, balance: Math.max(0, c.balance - data.amount) } : c))
+      customers.map((c) => {
+        if (c.name === data.client) {
+          const updatedC = { ...c, balance: Math.max(0, c.balance - data.amount) };
+          saveDocument('customers', c.id, updatedC);
+          return updatedC;
+        }
+        return c;
+      })
     );
 
     addAILog(
@@ -595,11 +701,14 @@ export default function App() {
   // --- VENDOR CRUD HANDLERS ---
   const handleSaveVendor = (vendorData: Partial<Vendor>, isEdit: boolean) => {
     if (isEdit) {
-      setVendors(vendors.map((v) => (v.id === vendorData.id ? ({ ...v, ...vendorData } as Vendor) : v)));
+      const updatedV = { ...vendors.find((v) => v.id === vendorData.id), ...vendorData } as Vendor;
+      setVendors(vendors.map((v) => (v.id === vendorData.id ? updatedV : v)));
+      saveDocument('vendors', updatedV.id, updatedV);
       addAILog('Vendors AI', 'medium', `Vendor details updated for [${vendorData.name}] (${vendorData.id}).`);
     } else {
       const newV = vendorData as Vendor;
       setVendors([...vendors, newV]);
+      saveDocument('vendors', newV.id, newV);
       addAILog('Vendors AI', 'low', `New Vendor registered: [${newV.name}] with balance ${formatPKR(newV.balance)}.`);
     }
   };
@@ -607,6 +716,7 @@ export default function App() {
   const handleRemoveVendor = (vId: string, vName: string) => {
     if (confirm(`Are you sure you want to remove vendor "${vName}"?`)) {
       setVendors(vendors.filter((v) => v.id !== vId));
+      removeDocument('vendors', vId);
       addAILog('Vendors AI', 'high', `Vendor [${vName}] (${vId}) deleted from supplier database.`);
     }
   };
@@ -614,11 +724,14 @@ export default function App() {
   // --- WAREHOUSE CRUD HANDLERS ---
   const handleSaveWarehouse = (itemData: Partial<Medicine>, isEdit: boolean) => {
     if (isEdit) {
-      setWarehouse(warehouse.map((w) => (w.code === itemData.code ? ({ ...w, ...itemData } as Medicine) : w)));
+      const updatedM = { ...warehouse.find((w) => w.code === itemData.code), ...itemData } as Medicine;
+      setWarehouse(warehouse.map((w) => (w.code === itemData.code ? updatedM : w)));
+      saveDocument('medicines', updatedM.code, updatedM);
       addAILog('Warehouse AI', 'medium', `Warehouse medicine item updated: [${itemData.name}] (${itemData.code}). Stock: ${itemData.stock}.`);
     } else {
       const newM = itemData as Medicine;
       setWarehouse([...warehouse, newM]);
+      saveDocument('medicines', newM.code, newM);
       addAILog('Warehouse AI', 'low', `New medicine batch registered: [${newM.name}] (${newM.code}). Batch: ${newM.batch}.`);
     }
   };
@@ -626,6 +739,7 @@ export default function App() {
   const handleRemoveWarehouse = (code: string, name: string) => {
     if (confirm(`Are you sure you want to remove medicine "${name}"?`)) {
       setWarehouse(warehouse.filter((w) => w.code !== code));
+      removeDocument('medicines', code);
       addAILog('Warehouse AI', 'critical', `Warehouse item [${name}] (${code}) permanently removed from stock inventory.`);
     }
   };
@@ -633,20 +747,113 @@ export default function App() {
   // --- HR CRUD HANDLERS ---
   const handleSaveEmployee = (empData: Partial<Employee>, isEdit: boolean) => {
     if (isEdit) {
-      setEmployees(employees.map((e) => (e.id === empData.id ? ({ ...e, ...empData } as Employee) : e)));
-      addAILog('HR AI', 'medium', `Employee record updated for [${empData.name}] (${empData.id}). Salary: ${formatPKR(empData.salary || 0)}.`);
+      const existing = employees.find((e) => e.id === empData.id);
+      const updatedE = { ...existing, ...empData } as Employee;
+      setEmployees(employees.map((e) => (e.id === empData.id ? updatedE : e)));
+      saveDocument('employees', updatedE.id, updatedE);
+
+      // Create a historical SalaryRecord entry for audit trail
+      const taxRes = calculatePakistanTax(
+        updatedE.salary,
+        updatedE.overtimePkr || 0,
+        updatedE.holidayPayPkr || 0,
+        updatedE.bonusPkr || 0,
+        updatedE.customDeductionPkr || 0
+      );
+
+      const isManualAdj =
+        (updatedE.overtimePkr || 0) > 0 ||
+        (updatedE.holidayPayPkr || 0) > 0 ||
+        (updatedE.bonusPkr || 0) > 0 ||
+        (updatedE.customDeductionPkr || 0) > 0;
+
+      const newSalaryRec: SalaryRecord = {
+        id: `SAL-${Date.now().toString().slice(-6)}`,
+        employeeId: updatedE.id,
+        employeeName: updatedE.name,
+        payPeriod: 'July 2026',
+        date: new Date().toISOString().split('T')[0],
+        baseSalary: updatedE.salary,
+        overtimePkr: updatedE.overtimePkr || 0,
+        holidayPayPkr: updatedE.holidayPayPkr || 0,
+        bonusPkr: updatedE.bonusPkr || 0,
+        customDeductionPkr: updatedE.customDeductionPkr || 0,
+        grossSalary: taxRes.totalGrossMonthly,
+        taxDeduction: taxRes.monthlyTax,
+        eobiDeduction: 1000,
+        pfDeduction: Math.round(updatedE.salary * 0.01),
+        totalDeductions: taxRes.monthlyTax + 1000 + Math.round(updatedE.salary * 0.01) + (updatedE.customDeductionPkr || 0),
+        netSalary: taxRes.netSalary,
+        salaryNotes: updatedE.salaryNotes || 'HR Salary Slip Adjustment',
+        isManualAdjustment: isManualAdj,
+      };
+
+      setSalaryRecords((prev) => [newSalaryRec, ...prev]);
+      saveDocument('salary_records', newSalaryRec.id, newSalaryRec);
+
+      // Check Budget Cap Threshold (PKR 300,000)
+      if (taxRes.netSalary > 300000) {
+        addAILog(
+          'Payroll Budget AI Guardian',
+          'critical',
+          `🚨 CRITICAL BUDGET CAP VIOLATION: Net salary slip adjustment for ${updatedE.name} (${updatedE.role}) produced a Net Payout of ${formatPKR(taxRes.netSalary)}, exceeding company approved budget cap of ${formatPKR(300000)}. Senior HR Director & Financial Audit clearance required.`
+        );
+      } else {
+        addAILog(
+          'HR AI Agent',
+          'medium',
+          `Employee record & salary slip updated for [${updatedE.name}] (${updatedE.id}). Net Payout: ${formatPKR(taxRes.netSalary)}.`
+        );
+      }
     } else {
       const newE = empData as Employee;
       setEmployees([...employees, newE]);
-      addAILog('HR AI', 'low', `New employee onboarded: [${newE.name}] (${newE.role}). IBAN: ${newE.iban}.`);
+      saveDocument('employees', newE.id, newE);
+      addAILog('HR AI Agent', 'low', `New employee onboarded: [${newE.name}] (${newE.role}). IBAN: ${newE.iban}.`);
     }
   };
 
   const handleRemoveEmployee = (empId: string, name: string) => {
     if (confirm(`Are you sure you want to remove employee "${name}"?`)) {
       setEmployees(employees.filter((e) => e.id !== empId));
+      removeDocument('employees', empId);
       addAILog('HR AI', 'high', `Employee record [${name}] (${empId}) terminated/removed from HR database.`);
     }
+  };
+
+  // --- ATTENDANCE HANDLERS ---
+  const handlePunchIn = (record: AttendanceRecord) => {
+    setAttendanceRecords((prev) => [record, ...prev]);
+    saveDocument('attendance_records', record.id, record);
+  };
+
+  const handlePunchOut = (recordId: string, punchOutTime: string, overtimeHrs: number) => {
+    setAttendanceRecords((prev) =>
+      prev.map((r) => {
+        if (r.id === recordId) {
+          const updated = {
+            ...r,
+            punchOut: punchOutTime,
+            overtimeHours: Math.max(r.overtimeHours || 0, overtimeHrs),
+          };
+          saveDocument('attendance_records', updated.id, updated);
+          return updated;
+        }
+        return r;
+      })
+    );
+  };
+
+  const handleUpdateAttendanceRecord = (updatedRecord: AttendanceRecord) => {
+    setAttendanceRecords((prev) =>
+      prev.map((r) => (r.id === updatedRecord.id ? updatedRecord : r))
+    );
+    saveDocument('attendance_records', updatedRecord.id, updatedRecord);
+  };
+
+  const handleDeleteAttendanceRecord = (recordId: string) => {
+    setAttendanceRecords((prev) => prev.filter((r) => r.id !== recordId));
+    removeDocument('attendance_records', recordId);
   };
 
   // --- CSV EXPORTER HELPER ---
@@ -1295,22 +1502,76 @@ export default function App() {
           {/* HR MODULE */}
           {activeModule === 'hr' && (
             <div className="space-y-6">
+              {/* Quick HR / Payroll / FER Sub-Nav Banner */}
+              <div className="bg-slate-900 text-white p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4 shadow-md">
+                <div className="flex items-center space-x-3">
+                  <div className="bg-indigo-600 p-2.5 rounded-xl text-white">
+                    <i className="fa-solid fa-id-badge text-lg"></i>
+                  </div>
+                  <div>
+                    <h4 className="font-extrabold text-sm text-white">HR, Payroll & FER Suite</h4>
+                    <p className="text-[11px] text-slate-400">
+                      Manage employee banking, monthly FBR tax payroll, and FER expense reports.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 w-full md:w-auto">
+                  <button
+                    onClick={() => setActiveModule('hr')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-indigo-600 text-white rounded-xl text-xs font-bold shadow flex items-center justify-center space-x-1.5 cursor-pointer"
+                  >
+                    <i className="fa-solid fa-id-card"></i>
+                    <span>HR Directory</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveModule('attendance')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1.5 cursor-pointer transition-all"
+                  >
+                    <i className="fa-solid fa-calendar-check text-amber-400"></i>
+                    <span>Attendance</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveModule('payroll')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1.5 cursor-pointer transition-all"
+                  >
+                    <i className="fa-solid fa-money-check-dollar text-emerald-400"></i>
+                    <span>Payroll Slips</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveModule('reports')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1.5 cursor-pointer transition-all"
+                  >
+                    <i className="fa-solid fa-chart-column text-amber-400"></i>
+                    <span>FER Reports</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                 <div className="flex justify-between items-center mb-6">
                   <div>
                     <h3 className="font-bold text-slate-900 text-base">HR Directory & Mandatory Banking Information</h3>
                     <p className="text-xs text-slate-500">Employee records, CNIC & banking IBAN details monitored by HR AI Agent.</p>
                   </div>
-                  <button
-                    onClick={() => {
-                      setEmpToEdit(null);
-                      setShowHrModal(true);
-                    }}
-                    className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow cursor-pointer transition-all flex items-center space-x-2"
-                  >
-                    <i className="fa-solid fa-plus"></i>
-                    <span>Register New Employee</span>
-                  </button>
+                  <div className="flex items-center space-x-2">
+                    <button
+                      onClick={() => setShowSalaryHistoryModal(true)}
+                      className="bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow cursor-pointer transition-all flex items-center space-x-2"
+                    >
+                      <i className="fa-solid fa-clock-rotate-left text-amber-400"></i>
+                      <span>View Salary History Ledger</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setEmpToEdit(null);
+                        setShowHrModal(true);
+                      }}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow cursor-pointer transition-all flex items-center space-x-2"
+                    >
+                      <i className="fa-solid fa-plus"></i>
+                      <span>Register New Employee</span>
+                    </button>
+                  </div>
                 </div>
 
                 <table className="w-full text-left border-collapse text-xs">
@@ -1362,9 +1623,73 @@ export default function App() {
             </div>
           )}
 
+          {/* ATTENDANCE MODULE */}
+          {activeModule === 'attendance' && (
+            <AttendanceSection
+              employees={employees}
+              attendanceRecords={attendanceRecords}
+              onPunchIn={handlePunchIn}
+              onPunchOut={handlePunchOut}
+              onUpdateRecord={handleUpdateAttendanceRecord}
+              onDeleteRecord={handleDeleteAttendanceRecord}
+              onLogAIAttention={addAILog}
+              onDownloadCSV={(data, filename) => {
+                if (data.length === 0) return;
+                const headers = Object.keys(data[0]);
+                const rows = data.map((obj) => headers.map((h) => String(obj[h] || '')));
+                downloadCSV(filename, [headers, ...rows]);
+              }}
+              onNavigateModule={(mod) => setActiveModule(mod)}
+            />
+          )}
+
           {/* PAYROLL MODULE */}
           {activeModule === 'payroll' && (
             <div className="space-y-6">
+              {/* Quick HR / Payroll / FER Sub-Nav Banner */}
+              <div className="bg-slate-900 text-white p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4 shadow-md">
+                <div className="flex items-center space-x-3">
+                  <div className="bg-emerald-600 p-2.5 rounded-xl text-white">
+                    <i className="fa-solid fa-money-check-dollar text-lg"></i>
+                  </div>
+                  <div>
+                    <h4 className="font-extrabold text-sm text-white">Payroll & FBR Income Tax Module</h4>
+                    <p className="text-[11px] text-slate-400">
+                      Automated income tax withholding schedules & audit trail for Pakistan FBR rules.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center space-x-2 w-full md:w-auto">
+                  <button
+                    onClick={() => setActiveModule('hr')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1.5 cursor-pointer transition-all"
+                  >
+                    <i className="fa-solid fa-id-card text-indigo-400"></i>
+                    <span>HR Directory</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveModule('attendance')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1.5 cursor-pointer transition-all"
+                  >
+                    <i className="fa-solid fa-calendar-check text-amber-400"></i>
+                    <span>Attendance</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveModule('payroll')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-emerald-600 text-white rounded-xl text-xs font-bold shadow flex items-center justify-center space-x-1.5 cursor-pointer"
+                  >
+                    <i className="fa-solid fa-money-check-dollar"></i>
+                    <span>Payroll Slips</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveModule('reports')}
+                    className="flex-1 md:flex-initial px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center justify-center space-x-1.5 cursor-pointer transition-all"
+                  >
+                    <i className="fa-solid fa-chart-column text-amber-400"></i>
+                    <span>FER Reports</span>
+                  </button>
+                </div>
+              </div>
               <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
                 <div className="flex justify-between items-center mb-6">
                   <div>
@@ -1385,21 +1710,36 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {employees.map((e) => {
-                      const tax = calculatePakistanTax(e.salary);
+                    {filteredEmployees.map((e) => {
+                      const tax = calculatePakistanTax(
+                        e.salary,
+                        e.overtimePkr,
+                        e.holidayPayPkr,
+                        e.bonusPkr,
+                        e.customDeductionPkr
+                      );
+                      const hasAdditions = (e.overtimePkr || 0) + (e.holidayPayPkr || 0) + (e.bonusPkr || 0) > 0;
                       return (
                         <tr key={e.id} className="hover:bg-slate-50">
                           <td className="py-3.5 px-6 font-bold text-slate-900">{e.name}</td>
                           <td className="py-3.5 px-6 text-slate-500">{e.role}</td>
-                          <td className="py-3.5 px-6 font-bold text-slate-900">{formatPKR(e.salary)}</td>
+                          <td className="py-3.5 px-6 font-bold text-slate-900">
+                            <div>{formatPKR(e.salary)}</div>
+                            {hasAdditions && (
+                              <div className="text-[10px] text-emerald-600 font-semibold">
+                                +{formatPKR((e.overtimePkr || 0) + (e.holidayPayPkr || 0) + (e.bonusPkr || 0))} Additions
+                              </div>
+                            )}
+                          </td>
                           <td className="py-3.5 px-6 font-bold text-rose-600">-{formatPKR(tax.monthlyTax)}</td>
                           <td className="py-3.5 px-6 font-bold text-emerald-700">{formatPKR(tax.netSalary)}</td>
                           <td className="py-3.5 px-6">
                             <button
                               onClick={() => setPreviewSalaryEmp(e)}
-                              className="bg-indigo-50 text-indigo-700 px-3 py-1 rounded-lg text-[11px] font-bold border border-indigo-200 hover:bg-indigo-100 cursor-pointer"
+                              className="bg-indigo-50 text-indigo-700 px-3 py-1 rounded-lg text-[11px] font-bold border border-indigo-200 hover:bg-indigo-100 cursor-pointer flex items-center space-x-1"
                             >
-                              <i className="fa-solid fa-file-invoice-dollar mr-1"></i> Printable Salary Slip
+                              <i className="fa-solid fa-file-invoice-dollar"></i>
+                              <span>Edit & Print Slip</span>
                             </button>
                           </td>
                         </tr>
@@ -1434,6 +1774,7 @@ export default function App() {
               warehouse={warehouse}
               employees={employees}
               receipts={receipts}
+              salaryRecords={salaryRecords}
               onDownloadCSV={downloadCSV}
             />
           )}
@@ -1447,7 +1788,41 @@ export default function App() {
 
       <InvoicePdfModal invoice={previewInvoice} onClose={() => setPreviewInvoice(null)} />
 
-      <SalaryModal employee={previewSalaryEmp} onClose={() => setPreviewSalaryEmp(null)} />
+      <SalaryModal
+        employee={previewSalaryEmp}
+        onClose={() => setPreviewSalaryEmp(null)}
+        onSaveEmployee={(empData, isEdit) => {
+          handleSaveEmployee(empData, isEdit);
+          if (previewSalaryEmp) {
+            setPreviewSalaryEmp((prev) => (prev ? ({ ...prev, ...empData } as Employee) : null));
+          }
+        }}
+        onLogAIAttention={addAILog}
+      />
+
+      <SalaryHistoryModal
+        isOpen={showSalaryHistoryModal}
+        onClose={() => setShowSalaryHistoryModal(false)}
+        salaryRecords={salaryRecords}
+        employees={employees}
+        onViewSlip={(rec) => {
+          const emp = employees.find((e) => e.id === rec.employeeId);
+          if (emp) {
+            setPreviewSalaryEmp(emp);
+            setShowSalaryHistoryModal(false);
+          }
+        }}
+        onAddHistoricalRecord={(newRec) => {
+          setSalaryRecords((prev) => [newRec, ...prev]);
+          saveDocument('salary_records', newRec.id, newRec);
+          addAILog(
+            'HR AI Agent',
+            'medium',
+            `Historical salary slip imported for ${newRec.employeeName} (${newRec.payPeriod}, Net: ${formatPKR(newRec.netSalary)}).`
+          );
+        }}
+        onDownloadCSV={downloadCSV}
+      />
 
       <VendorModal
         isOpen={showVendorModal}
@@ -1489,6 +1864,15 @@ export default function App() {
         onTriggerBackupNow={performBackupSnapshot}
         onRestoreBackup={handleRestoreBackup}
         onClearHistory={() => setBackupHistory([])}
+        eodEnabled={eodBackupEnabled}
+        setEodEnabled={setEodBackupEnabled}
+        eomEnabled={eomBackupEnabled}
+        setEomEnabled={setEomBackupEnabled}
+        eoyEnabled={eoyBackupEnabled}
+        setEoyEnabled={setEoyBackupEnabled}
+        lastEodTime={lastEodTime}
+        lastEomTime={lastEomTime}
+        lastEoyTime={lastEoyTime}
       />
     </div>
   );

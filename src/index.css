@@ -1,13 +1,14 @@
 @import "tailwindcss";
 
 @media print {
-  /* Hide UI chrome during print */
+  /* Hide non-printable UI chrome */
   nav,
   aside,
   header,
   .print\:hidden,
   button,
-  .no-print {
+  .no-print,
+  .no-print * {
     display: none !important;
   }
 
@@ -16,12 +17,16 @@
     color: black !important;
     margin: 0 !important;
     padding: 0 !important;
+    overflow: visible !important;
   }
 
+  /* Make modal containers full width without dark backdrops or shadows */
   .fixed.inset-0 {
     position: static !important;
     background: transparent !important;
     padding: 0 !important;
+    margin: 0 !important;
+    display: block !important;
   }
 
   .shadow-2xl,
@@ -32,9 +37,21 @@
     box-shadow: none !important;
   }
 
+  .border {
+    border-color: #cbd5e1 !important;
+  }
+
+  .max-h-\[75vh\],
   .max-h-\[80vh\],
-  .max-h-\[90vh\] {
+  .max-h-\[90vh\],
+  .overflow-y-auto {
     max-height: none !important;
     overflow: visible !important;
+  }
+
+  .printable-area {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 20px !important;
   }
 }
