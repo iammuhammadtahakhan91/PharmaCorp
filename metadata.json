@@ -1,0 +1,6 @@
+{
+  "name": "PharmaCorp Enterprise ERP",
+  "description": "Enterprise B2B Wholesale, AI Security Supervisory, Billing, Invoicing, HR & Payroll Platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
